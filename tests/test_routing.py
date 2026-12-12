@@ -4,7 +4,7 @@ import contextlib
 import functools
 import json
 import uuid
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Generator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Generator, Iterator
 from typing import Never, TypedDict
 
 import pytest
@@ -190,7 +190,7 @@ def test_router(client: TestClient) -> None:
     response = client.post("/")
     assert response.status_code == 405
     assert response.text == "Method Not Allowed"
-    assert set(response.headers["allow"].split(", ")) == {"HEAD", "GET"}
+    assert response.headers["allow"] == "GET, HEAD"
 
     response = client.get("/foo")
     assert response.status_code == 404
@@ -225,6 +225,30 @@ def test_router(client: TestClient) -> None:
     response = client.get("/static/123")
     assert response.status_code == 200
     assert response.text == "xxxxx"
+
+
+class ReversedIterationSet(set[str]):
+    """A set that always iterates in reverse order, regardless of hash seed."""
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(sorted(super().__iter__(), reverse=True))
+
+
+def test_allow_header_is_sorted(test_client_factory: TestClientFactory) -> None:
+    # Route.methods is a set, so its iteration order depends on PYTHONHASHSEED.
+    # Force a non-sorted iteration order to assert the Allow header is sorted.
+    async def endpoint(request: Request) -> Response:
+        return Response("ok")
+
+    route = Route("/", endpoint, methods=["GET", "POST", "PUT", "DELETE"])
+    route.methods = ReversedIterationSet(route.methods or set())
+
+    app = Starlette(routes=[route])
+    with test_client_factory(app) as client:
+        response = client.request("OPTIONS", "/")
+
+    assert response.status_code == 405
+    assert response.headers["allow"] == "DELETE, GET, HEAD, POST, PUT"
 
 
 def test_route_converters(client: TestClient) -> None:

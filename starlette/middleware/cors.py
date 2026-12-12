@@ -124,8 +124,17 @@ class CORSMiddleware:
         if self.allow_all_headers and requested_headers is not None:
             headers["Access-Control-Allow-Headers"] = requested_headers
         elif requested_headers is not None:
-            for header in [h.lower() for h in requested_headers.split(",")]:
-                if header.strip() not in self.allow_headers:
+            for header in requested_headers.split(","):
+                header = header.strip().lower()
+                if not header:
+                    # RFC 9110 Section 5.6.1.2: recipients parsing a
+                    # comma-separated list field must parse and ignore a
+                    # reasonable number of empty list elements. Every empty
+                    # element is ignored: it carries no header name, so it
+                    # cannot smuggle in a disallowed one, and the field value
+                    # is already bounded by the server's header size limits.
+                    continue
+                if header not in self.allow_headers:
                     failures.append("headers")
                     break
 

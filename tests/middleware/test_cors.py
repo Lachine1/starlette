@@ -1,3 +1,5 @@
+import pytest
+
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
@@ -527,6 +529,74 @@ def test_cors_allowed_origin_does_not_leak_between_requests(test_client_factory:
 
     response = client.get("/", headers={"Origin": "https://example.org"})
     assert response.headers["access-control-allow-origin"] == "https://example.org"
+
+
+@pytest.mark.parametrize(
+    "requested_headers",
+    [
+        "x-token, authorization",
+        "x-token, , authorization",
+        "x-token, authorization,",
+        ", x-token, authorization",
+        "x-token,,authorization",
+        "X-Token, , Authorization",
+        ", , ",
+    ],
+)
+def test_cors_preflight_ignores_empty_header_elements(
+    test_client_factory: TestClientFactory, requested_headers: str
+) -> None:
+    def homepage(request: Request) -> None: ...  # pragma: no cover
+
+    app = Starlette(
+        routes=[Route("/", endpoint=homepage)],
+        middleware=[
+            Middleware(
+                CORSMiddleware,
+                allow_origins=["https://example.org"],
+                allow_methods=["GET"],
+                allow_headers=["x-token", "authorization"],
+            )
+        ],
+    )
+    client = test_client_factory(app)
+
+    headers = {
+        "Origin": "https://example.org",
+        "Access-Control-Request-Method": "GET",
+        "Access-Control-Request-Headers": requested_headers,
+    }
+    response = client.options("/", headers=headers)
+    assert response.status_code == 200
+    assert response.text == "OK"
+
+
+def test_cors_preflight_still_rejects_disallowed_header_with_empty_elements(
+    test_client_factory: TestClientFactory,
+) -> None:
+    def homepage(request: Request) -> None: ...  # pragma: no cover
+
+    app = Starlette(
+        routes=[Route("/", endpoint=homepage)],
+        middleware=[
+            Middleware(
+                CORSMiddleware,
+                allow_origins=["https://example.org"],
+                allow_methods=["GET"],
+                allow_headers=["x-token", "authorization"],
+            )
+        ],
+    )
+    client = test_client_factory(app)
+
+    headers = {
+        "Origin": "https://example.org",
+        "Access-Control-Request-Method": "GET",
+        "Access-Control-Request-Headers": "x-token, , bogus",
+    }
+    response = client.options("/", headers=headers)
+    assert response.status_code == 400
+    assert response.text == "Disallowed CORS headers"
 
 
 def test_cors_private_network_access_allowed(test_client_factory: TestClientFactory) -> None:
